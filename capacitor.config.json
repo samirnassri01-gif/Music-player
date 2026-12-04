@@ -1,0 +1,8 @@
+{
+  "appId": "com.bachsam.musicplayer",
+  "appName": "Music Player",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}
