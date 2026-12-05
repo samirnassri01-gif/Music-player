@@ -181,7 +181,7 @@ jobs:
               @PluginMethod
               public void openSettings(PluginCall call) {
                   Intent i;
-                  if (call.getBoolean("notif", false) && Build.VERSION.SDK_INT >= 26) {
+                  if (call.getData().optBoolean("notif", false) && Build.VERSION.SDK_INT >= 26) {
                       i = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                       i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
                   } else {
@@ -264,11 +264,12 @@ jobs:
 
               @PluginMethod
               public void readChunk(final PluginCall call) {
-                  final Long id = call.getLong("id");
-                  final Long off = call.getLong("offset", 0L);
-                  final Integer len = call.getInt("length", 3 * 1024 * 1024);
-                  if (id == null) {
-                      call.reject("id");
+                  // JSON numbers arrive as Integer or Long; PluginCall.getLong only accepts Long, so read the raw data.
+                  final long id = call.getData().optLong("id", -1);
+                  final long off = call.getData().optLong("offset", 0);
+                  final int len = call.getData().optInt("length", 3 * 1024 * 1024);
+                  if (id < 0) {
+                      call.reject("missing track id");
                       return;
                   }
                   io.execute(new Runnable() {
@@ -278,7 +279,7 @@ jobs:
                               Uri uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
                               ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(uri, "r");
                               if (pfd == null) {
-                                  call.reject("open");
+                                  call.reject("open_failed: no file descriptor for id " + id);
                                   return;
                               }
                               FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
@@ -303,7 +304,7 @@ jobs:
                                   pfd.close();
                               }
                           } catch (Exception e) {
-                              call.reject("read_failed: " + e.getMessage());
+                              call.reject("read_failed(" + e.getClass().getSimpleName() + "): " + e.getMessage());
                           }
                       }
                   });
@@ -311,9 +312,9 @@ jobs:
 
               @PluginMethod
               public void getArt(final PluginCall call) {
-                  final Long id = call.getLong("id");
-                  if (id == null) {
-                      call.reject("id");
+                  final long id = call.getData().optLong("id", -1);
+                  if (id < 0) {
+                      call.reject("missing track id");
                       return;
                   }
                   io.execute(new Runnable() {
@@ -364,9 +365,9 @@ jobs:
                   MusicService.title = call.getString("title", "");
                   MusicService.artist = call.getString("artist", "");
                   MusicService.album = call.getString("album", "");
-                  MusicService.durationMs = (long) (call.getDouble("duration", 0.0) * 1000);
-                  MusicService.positionMs = (long) (call.getDouble("position", 0.0) * 1000);
-                  MusicService.playing = call.getBoolean("playing", false);
+                  MusicService.durationMs = (long) (call.getData().optDouble("duration", 0.0) * 1000);
+                  MusicService.positionMs = (long) (call.getData().optDouble("position", 0.0) * 1000);
+                  MusicService.playing = call.getData().optBoolean("playing", false);
                   String art = call.getString("art");
                   if (art != null) {
                       if (art.isEmpty()) {
