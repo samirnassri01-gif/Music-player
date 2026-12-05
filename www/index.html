@@ -61,7 +61,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 </head>
 <body>
 <div id="app">
-  <header><h1 id="title">الأغاني</h1><span id="ver" style="font-size:10px;color:var(--mut)">v8 notif-audit</span><button class="ib" id="refBtn" title="تحديث" style="display:none">⟳</button><button class="ib" id="addBtn" title="إضافة">＋</button><button class="ib" id="sleepBtn" title="مؤقت">⏲</button></header>
+  <header><h1 id="title">الأغاني</h1><span id="ver" style="font-size:10px;color:var(--mut)">v9 play-audit</span><button class="ib" id="refBtn" title="تحديث" style="display:none">⟳</button><button class="ib" id="addBtn" title="إضافة">＋</button><button class="ib" id="sleepBtn" title="مؤقت">⏲</button></header>
   <input id="search" type="search" placeholder="بحث فالأغاني..." autocomplete="off">
   <div id="main"></div>
 <div id="mini"><div class="art" id="mart"></div><div class="meta" id="minfo"><div class="t" id="mt"></div><div class="s" id="ma"></div></div><button class="ib" id="mprev">⏮</button><button class="ib" id="mplay">▶</button><button class="ib" id="mnext">⏭</button><div id="mprog"><i></i></div></div>
@@ -85,7 +85,9 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 var $=function(s){return document.querySelector(s)};
 var esc=function(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var fmt=function(t){if(!isFinite(t)||t<0)t=0;t=Math.floor(t);var h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;return (h?h+':'+(m<10?'0':''):'')+m+':'+(s<10?'0':'')+s};
-function toast(m){var e=$('#toast');e.textContent=m;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display='none'},2600)}
+function toast(m,ms){var e=$('#toast');e.textContent=m;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(function(){e.style.display='none'},ms||2600)}
+var lastPlayErr='';
+function failReason(e,t){var m=String(e&&(e.message||e.errorMessage||e.name)||e);return (t?(t.name||'?')+' | ':'')+m.slice(0,160)}
 
 /* ---------- storage: IndexedDB (tracks + audio blobs), localStorage (small state) ---------- */
 var db=null;
@@ -154,15 +156,15 @@ async function playIdx(){
   var tok=++playTok;
   if(t.remote){audio.src=t.url}else if(t.dev){
     toast('كنحمل الأغنية…');
-    var db2=null;try{db2=await devBlob(t)}catch(e){}
+    var db2=null;try{db2=await devBlob(t)}catch(e){lastPlayErr=failReason(e,t)}
     if(tok!==playTok)return;
-    if(!db2){toast('ما قدرتش نقرا الأغنية');return}
+    if(!db2){toast('ما قدرتش نقرا الأغنية: '+lastPlayErr,6000);return}
     curUrl=URL.createObjectURL(db2);audio.src=curUrl}else{
     var blob=await tx('blobs','readonly',function(s){return s.get(t.id)});
     if(!blob){toast('الملف ما بقاش كاين');return next(true)}
     curUrl=URL.createObjectURL(blob);audio.src=curUrl}
   audio.playbackRate=speed;
-  try{await audio.play()}catch(e){}
+  try{await audio.play()}catch(e){if(e&&e.name!=='AbortError'){lastPlayErr=failReason(e,t);toast('ما تشغلتش: '+lastPlayErr,6000)}}
   if(!t.remote)LS.set('last',{q:queue.filter(function(i){return i.indexOf('r:')!==0}),i:idx});
   setMedia();updateUI();notif(true);
 }
@@ -180,7 +182,7 @@ audio.addEventListener('seeked',function(){notif(false)});
 audio.addEventListener('ended',function(){next(true)});
 audio.addEventListener('play',function(){updateUI();notif(false);syncState()});
 audio.addEventListener('pause',function(){updateUI();notif(false);syncState();schedulePauseStop()});
-audio.addEventListener('error',function(){if(cur()){toast('ما قدرتش نقرا هاد الملف');setTimeout(function(){if(queue.length>1)next(true)},800)}});
+audio.addEventListener('error',function(){if(cur()){var me=audio.error;lastPlayErr=failReason(new Error('MediaError '+(me?me.code:'?')+(me&&me.message?' '+me.message:'')+' ('+(me&&{1:'aborted',2:'network',3:'decode',4:'format not supported'}[me.code]||'?')+')'),cur());toast('ما قدرتش نشغل هاد الملف: '+lastPlayErr,6000);setTimeout(function(){if(queue.length>1)next(true)},800)}});
 audio.addEventListener('timeupdate',function(){
   var d=audio.duration||0,c=audio.currentTime||0;
   $('#mprog i').style.width=(d?c/d*100:0)+'%';
@@ -251,15 +253,29 @@ if(MN&&MN.addListener){MN.addListener('control',function(e){
   else if(a==='seek'&&e.position!=null){audio.currentTime=e.position}
 })}
 function guessMime(n){var x=(n||'').toLowerCase().split('.').pop();return {mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',flac:'audio/flac',ogg:'audio/ogg',opus:'audio/ogg',wav:'audio/wav',wma:'audio/x-ms-wma'}[x]||'audio/mpeg'}
+function sniffMime(u,name){
+  if(!u||u.length<4)return guessMime(name);
+  var s=String.fromCharCode(u[0],u[1],u[2],u[3]);
+  if(s.slice(0,3)==='ID3')return 'audio/mpeg';
+  if(u[0]===0xFF&&(u[1]&0xE0)===0xE0)return (u[1]&0xF6)===0xF0?'audio/aac':'audio/mpeg';
+  if(s==='OggS')return 'audio/ogg';if(s==='fLaC')return 'audio/flac';if(s==='RIFF')return 'audio/wav';
+  if(u.length>=8&&String.fromCharCode(u[4],u[5],u[6],u[7])==='ftyp')return 'audio/mp4';
+  return guessMime(name);
+}
 async function devBlob(t){
-  var parts=[],off=0,size=1,CH=3*1024*1024;
+  if(t.mid===undefined||t.mid===null)throw new Error('no MediaStore id');
+  var parts=[],off=0,size=1,CH=3*1024*1024,mime=null;
   while(off<size){
-    var r=await MN.readChunk({id:t.mid,offset:off,length:CH});size=r.size;if(!r.read)break;
+    var r=await MN.readChunk({id:Number(t.mid),offset:off,length:CH});size=r.size;
+    if(!r.read){if(off===0)throw new Error('empty read (size '+size+')');break}
     var bin=atob(r.data),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+    if(mime===null)mime=sniffMime(u,t.name);
     parts.push(u);off+=r.read;
   }
-  return new Blob(parts,{type:guessMime(t.name)});
+  lastBlobInfo=(t.name||'?')+' | '+off+' bytes | '+mime;
+  return new Blob(parts,{type:mime||guessMime(t.name)});
 }
+var lastBlobInfo='';
 var scanning=false,firstScan=true,permWait=null;
 function waitPermission(){return new Promise(function(res){var done=false;var fin=function(v){if(!done){done=true;res(v)}};permWait=fin;setTimeout(function(){fin(null)},120000)})}
 if(MN&&MN.addListener){MN.addListener('permission',function(st){if(permWait){var f=permWait;permWait=null;f(st)}})}
@@ -517,9 +533,9 @@ function restoreLast(){var last=LS.get('last',null);if(last&&last.q){var q2=last
 $('#ver').onclick=async function(){
   var st=null;if(MN){try{st=await MN.checkAccess()}catch(e){}}
   var yn=function(v){return v===undefined?'؟':(v?'نعم':'لا')};
-  var L=['النسخة: v8 notif-audit','التطبيق الأصلي (native): '+(MN?'نعم':'لا (متصفح)')];
+  var L=['النسخة: v9 play-audit','التطبيق الأصلي (native): '+(MN?'نعم':'لا (متصفح)')];
   if(st)L.push('أندرويد SDK: '+st.sdk,'إذن الموسيقى: '+yn(st.audio),'إذن الإشعارات: '+yn(st.notif),'الإشعارات مفعلة: '+yn(st.enabled));
-  L.push('آخر خطأ إشعار: '+(notifState.err||'لا شي'),'أغاني التيليفون: '+devTracks.length+' | فالتطبيق: '+idbTracks.length);
+  L.push('آخر خطأ تشغيل: '+(lastPlayErr||'لا شي'),'آخر ملف: '+(lastBlobInfo||'-'),'آخر خطأ إشعار: '+(notifState.err||'لا شي'),'أغاني التيليفون: '+devTracks.length+' | فالتطبيق: '+idbTracks.length);
   sheet('معلومات',L.map(function(x){return [x,function(){}]}));
 };
 /* ---------- boot ---------- */
